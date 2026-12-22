@@ -17,7 +17,7 @@ An offline chess study and puzzle helper for Android, made for the chess.com mob
 
 1. Push to `main` on GitHub, or open the Actions tab and run **Build debug APK**.
 2. The workflow builds the debug APK and uploads it to the `latest` release.
-3. Download `chess-study-assistant.apk` from the Releases page.
+3. The APK is in the repo root as `chess-study-assistant.apk` (the workflow commits it after every build) and on the Releases page.
 
 Local build needs Android SDK and JDK 17: `gradle :app:assembleDebug`.
 
