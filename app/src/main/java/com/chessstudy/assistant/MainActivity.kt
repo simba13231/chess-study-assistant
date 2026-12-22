@@ -22,6 +22,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var txtStatus: TextView
     private lateinit var btnSide: Button
+    private lateinit var btnFlip: Button
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -54,10 +55,13 @@ class MainActivity : AppCompatActivity() {
 
         txtStatus = findViewById(R.id.txtStatus)
         btnSide = findViewById(R.id.btnSide)
+        btnFlip = findViewById(R.id.btnFlip)
 
-        val white = getSharedPreferences("chess_assistant_prefs", MODE_PRIVATE).getBoolean("white", true)
-        OverlayState.whiteToMove = white
+        val prefs = getSharedPreferences("chess_assistant_prefs", MODE_PRIVATE)
+        OverlayState.whiteToMove = prefs.getBoolean("white", true)
+        OverlayState.flipped = prefs.getBoolean("flipped", false)
         updateSideButton()
+        updateFlipButton()
 
         findViewById<Button>(R.id.btnOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -104,6 +108,23 @@ class MainActivity : AppCompatActivity() {
             startService(i)
         }
 
+        btnFlip.setOnClickListener {
+            val next = !OverlayState.flipped
+            OverlayState.flipped = next
+            getSharedPreferences("chess_assistant_prefs", MODE_PRIVATE).edit().putBoolean("flipped", next).apply()
+            updateFlipButton()
+            val i = Intent(this, CaptureService::class.java).apply {
+                action = CaptureService.ACTION_SET_FLIP
+                putExtra(CaptureService.EXTRA_FLIP, next)
+            }
+            startService(i)
+        }
+
+        findViewById<Button>(R.id.btnFrame).setOnClickListener {
+            val i = Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_TOGGLE_ADJUST)
+            startService(i)
+        }
+
         findViewById<Button>(R.id.btnAnalyze).setOnClickListener {
             // Ask the running service to scan now (same as tapping the floating button).
             val i = Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_SCAN)
@@ -113,6 +134,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSideButton() {
         btnSide.text = if (OverlayState.whiteToMove) "Side to move: White" else "Side to move: Black"
+    }
+
+    private fun updateFlipButton() {
+        btnFlip.text = if (OverlayState.flipped) "Board: Black at bottom" else "Board: White at bottom"
     }
 
     override fun onStart() {

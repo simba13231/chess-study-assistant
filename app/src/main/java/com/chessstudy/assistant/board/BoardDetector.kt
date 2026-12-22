@@ -70,41 +70,54 @@ object BoardDetector {
         return Bitmap.createBitmap(full, left, top, right - left, bottom - top)
     }
 
-    /** Split the calibrated board into 64 squares and build a FEN string. */
-    fun detect(full: Bitmap, frame: RectF, whiteToMove: Boolean, classifier: PieceClassifier): String {
+    /**
+     * Split the calibrated board into 64 squares and build a FEN string.
+     * flipped = true means the board is seen from Black's side (Black at the bottom).
+     */
+    fun detect(
+        full: Bitmap,
+        frame: RectF,
+        whiteToMove: Boolean,
+        flipped: Boolean,
+        classifier: PieceClassifier
+    ): String {
         val board = cropBoard(full, frame)
         val cellW = board.width / 8.0
         val cellH = board.height / 8.0
-        val insetW = cellW * 0.10
-        val insetH = cellH * 0.10
-        val rows = ArrayList<String>(8)
-        for (rankIdx in 0 until 8) {
-            val sb = StringBuilder()
-            var empty = 0
-            for (fileIdx in 0 until 8) {
-                val x = (fileIdx * cellW + insetW).toInt().coerceIn(0, board.width - 1)
-                val y = (rankIdx * cellH + insetH).toInt().coerceIn(0, board.height - 1)
-                val w = (cellW - 2 * insetW).toInt().coerceAtLeast(1).coerceAtMost(board.width - x)
-                val h = (cellH - 2 * insetH).toInt().coerceAtLeast(1).coerceAtMost(board.height - y)
-                val cell = Bitmap.createBitmap(board, x, y, w, h)
-                val piece = classifier.classify(cell)
+        val squares = arrayOfNulls<Piece>(64) // index 0 = a8, 63 = h1
+        for (sr in 0 until 8) {
+            for (sc in 0 until 8) {
+                val engineSq = if (!flipped) sr * 8 + sc else (7 - sr) * 8 + (7 - sc)
+                val x0 = (sc * cellW).toInt().coerceIn(0, board.width - 1)
+                val y0 = (sr * cellH).toInt().coerceIn(0, board.height - 1)
+                val x1 = ((sc + 1) * cellW).toInt().coerceIn(x0 + 1, board.width)
+                val y1 = ((sr + 1) * cellH).toInt().coerceIn(y0 + 1, board.height)
+                val cell = Bitmap.createBitmap(board, x0, y0, x1 - x0, y1 - y0)
+                squares[engineSq] = classifier.classify(cell)
                 cell.recycle()
-                if (piece == null) {
+            }
+        }
+        if (board != full && !board.isRecycled) board.recycle()
+        val sb = StringBuilder()
+        for (row in 0 until 8) {
+            var empty = 0
+            for (col in 0 until 8) {
+                val p = squares[row * 8 + col]
+                if (p == null) {
                     empty++
                 } else {
                     if (empty > 0) {
                         sb.append(empty)
                         empty = 0
                     }
-                    val ch = piece.type.lowercaseChar()
-                    sb.append(if (piece.white) ch.uppercaseChar() else ch)
+                    val ch = p.type.lowercaseChar()
+                    sb.append(if (p.white) ch.uppercaseChar() else ch)
                 }
             }
             if (empty > 0) sb.append(empty)
-            rows.add(sb.toString())
+            if (row < 7) sb.append('/')
         }
-        if (board != full && !board.isRecycled) board.recycle()
         val side = if (whiteToMove) "w" else "b"
-        return rows.joinToString("/") + " " + side + " - - 0 1"
+        return sb.toString() + " " + side + " - - 0 1"
     }
 }

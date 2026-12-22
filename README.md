@@ -1,13 +1,17 @@
-# Chess Study Assistant (Android, offline)
+# Chess Study Assistant (Android, offline) — for the chess.com mobile app
 
-An offline chess study and puzzle helper for Android.
+An offline chess study and puzzle helper for Android, made for the chess.com mobile app.
 
 - Screen capture with `MediaProjection` (Android 14+ foreground service).
-- Draggable and resizable transparent calibration frame to line up the 8x8 board.
-- Board split into 64 squares and converted to a FEN string with a pluggable classifier interface.
-- Built-in pure Kotlin chess engine with a UCI-style wrapper (`position fen ...`, `go depth 12` -> `bestmove e2e4`).
-- Floating overlay button and arrow view. The app never posts or sends anything.
-- No runtime downloads. All code and the engine are inside the APK.
+- Finds the chess.com board on the screen automatically (green, brown and blue board themes)
+  and snaps the frame to it. A manual frame is still there when the board is not found.
+- Reads the 64 squares with bundled chess.com piece sprites (neo, classic, wood and glass sets).
+  No model download, no network.
+- Built-in pure Kotlin chess engine with a UCI-style wrapper (`position fen ...`,
+  `go depth 12` -> `bestmove e2e4`).
+- Floating overlay: a draggable ♟ button, a touch-through frame, and an arrow view that draws
+  the best move on top of the chess.com app.
+- No runtime downloads. All code, sprites and the engine are inside the APK.
 
 ## Build without a PC
 
@@ -17,15 +21,25 @@ An offline chess study and puzzle helper for Android.
 
 Local build needs Android SDK and JDK 17: `gradle :app:assembleDebug`.
 
-## How to use
+## How to use it with the chess.com app
 
 1. Install the APK and open **Chess Study Assistant**.
 2. Tap **1. Allow floating overlay** and allow "Display over other apps".
 3. Tap **2. Start screen capture** and allow screen recording.
-4. Open the chess app or puzzle. Drag the cyan square onto the board. Drag its bottom-right corner to resize.
-5. Pick **Side to move: White/Black**.
-6. Tap the floating ♟ button. The bot captures the board, builds the FEN, runs the local engine, and draws an arrow for the best move. Status text (FEN and best move) shows at the top.
+4. Open the chess.com app and start a game or puzzle.
+5. Pick **Side to move: White/Black**. Pick **Board: White at bottom** or **Black at bottom**
+   to match the board you see (the chess.com app flips the board when you play Black).
+6. Tap the floating ♟ button. The app hides its overlays for half a second, takes a fresh
+   screen frame, finds the board, reads the pieces, snaps the cyan frame to the board, runs the
+   engine, and draws an arrow for the best move. Status text (FEN and best move) shows at the top.
+7. Touches on the board go to the chess.com app. The cyan frame only takes touches when you
+   unlock it: long-press ♟ (or use **Unlock or lock frame for dragging** in the app). Then drag
+   the frame or its bottom-right handle. Lock it again before you play.
 
 ## Classifier
 
-`board/BoardDetector.kt` has `PieceClassifier` and a simple `HeuristicClassifier` placeholder. To use a trained model, add an ONNX Runtime or LiteRT classifier that implements `PieceClassifier`, bundle the model in `assets/`, and swap it in `CaptureService.classifier`. The engine is pure Kotlin (`engine/ChessEngine.kt`), so no native libraries are needed.
+`board/TemplateClassifier.kt` (`ChessComClassifier`) matches each square against the bundled
+chess.com sprites in `assets/pieces`. It builds the expected square from the sprite over the
+square's own background color, tries small offsets for grid misalignment, and keeps the best
+fit. `HeuristicClassifier` in `board/BoardDetector.kt` is a simple fallback if the assets are
+missing. The engine is pure Kotlin (`engine/ChessEngine.kt`), so no native libraries are needed.

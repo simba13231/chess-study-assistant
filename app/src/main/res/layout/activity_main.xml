@@ -21,7 +21,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Offline only. No downloads. Everything runs on this phone."
+            android:text="Offline only. No downloads. Everything runs on this phone. Made for the chess.com mobile app: it reads the board from your screen and draws the best move on top."
             android:textSize="13sp" />
 
         <Button
@@ -51,6 +51,20 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:text="Side to move: White" />
+
+        <Button
+            android:id="@+id/btnFlip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Board: White at bottom" />
+
+        <Button
+            android:id="@+id/btnFrame"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Unlock or lock frame for dragging" />
 
         <Button
             android:id="@+id/btnAnalyze"

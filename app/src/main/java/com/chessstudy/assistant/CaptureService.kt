@@ -22,10 +22,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.chessstudy.assistant.board.BoardDetector
+import com.chessstudy.assistant.board.ChessComBoardFinder
+import com.chessstudy.assistant.board.ChessComClassifier
 import com.chessstudy.assistant.board.HeuristicClassifier
 import com.chessstudy.assistant.board.PieceClassifier
 import com.chessstudy.assistant.engine.UciEngine
@@ -41,10 +44,13 @@ class CaptureService : Service() {
         const val ACTION_STOP = "com.chessstudy.assistant.STOP"
         const val ACTION_SET_SIDE = "com.chessstudy.assistant.SET_SIDE"
         const val ACTION_SCAN = "com.chessstudy.assistant.SCAN"
+        const val ACTION_TOGGLE_ADJUST = "com.chessstudy.assistant.TOGGLE_ADJUST"
+        const val ACTION_SET_FLIP = "com.chessstudy.assistant.SET_FLIP"
         const val ACTION_STATUS = "com.chessstudy.assistant.STATUS"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_DATA = "data"
         const val EXTRA_WHITE = "white"
+        const val EXTRA_FLIP = "flip"
         const val EXTRA_STATUS = "status"
         private const val CHANNEL_ID = "chess_assistant"
         private const val NOTIF_ID = 4242
@@ -54,8 +60,12 @@ class CaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val engine = UciEngine()
-    private val classifier: PieceClassifier = HeuristicClassifier()
+    // chess.com sprite matcher from the bundled assets; simple heuristic if assets are missing.
+    private val classifier: PieceClassifier by lazy {
+        ChessComClassifier.load(assets) ?: HeuristicClassifier()
+    }
     private val latestFrame = AtomicReference<Bitmap?>(null)
+    private var adjusting = false
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -83,6 +93,7 @@ class CaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         OverlayState.whiteToMove = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("white", true)
+        OverlayState.flipped = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("flipped", false)
         createChannel()
     }
 
@@ -110,6 +121,18 @@ class CaptureService : Service() {
             }
             ACTION_SCAN -> {
                 captureAndAnalyze()
+            }
+            ACTION_TOGGLE_ADJUST -> {
+                setAdjusting(!adjusting)
+            }
+            ACTION_SET_FLIP -> {
+                val flipped = intent.getBooleanExtra(EXTRA_FLIP, false)
+                OverlayState.flipped = flipped
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()
+                val label = if (flipped) "Black at bottom" else "White at bottom"
+                OverlayState.status = "Board: $label"
+                arrowView?.invalidate()
+                broadcastStatus("Status: Board: $label")
             }
             ACTION_SET_SIDE -> {
                 val white = intent.getBooleanExtra(EXTRA_WHITE, true)
@@ -203,7 +226,7 @@ class CaptureService : Service() {
             captureHandler
         )
         setupOverlay()
-        broadcastStatus("Status: running. Line up the frame on the board, then tap ♟")
+        broadcastStatus("Status: running. Open the chess.com app, then tap ♟")
     }
 
     @Suppress("DEPRECATION")
@@ -280,34 +303,77 @@ class CaptureService : Service() {
             },
             { }
         )
+        // The frame is touch-through by default, so touches reach the chess.com app.
+        // It becomes touchable only while "adjust frame" mode is on.
         val cp = WindowManager.LayoutParams(
             frameSize, frameSize, frameX, frameY,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
         cp.gravity = Gravity.TOP or Gravity.START
         manager.addView(cv, cp)
         calibrateView = cv
         calibrateParams = cp
+        adjusting = false
+        OverlayState.adjusting = false
 
         val fab = FloatingButtonView(
             this,
             { captureAndAnalyze() },
-            { dx, dy -> moveFab(dx, dy) }
+            { dx, dy -> moveFab(dx, dy) },
+            { setAdjusting(!adjusting) }
         )
         val fp = WindowManager.LayoutParams(
             fabSize(), fabSize(), 24, 300,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
         fp.gravity = Gravity.TOP or Gravity.START
         manager.addView(fab, fp)
         fabView = fab
         fabParams = fp
+    }
+
+    /** On: the cyan frame takes touches so it can be dragged/resized. Off: touches pass through. */
+    private fun setAdjusting(on: Boolean) {
+        adjusting = on
+        OverlayState.adjusting = on
+        val p = calibrateParams ?: return
+        if (on) {
+            p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try {
+            calibrateView?.let { wm?.updateViewLayout(it, p) }
+        } catch (e: Exception) {
+            // Window may already be removed.
+        }
+        val msg = if (on) {
+            "Frame unlocked. Drag the frame or its bottom-right corner. Long-press ♟ to lock it."
+        } else {
+            "Frame locked. Touches go to the chess.com app."
+        }
+        OverlayState.status = msg
+        arrowView?.invalidate()
+        broadcastStatus("Status: $msg")
+    }
+
+    /** Snap the calibration frame and the arrow area to the found board. */
+    private fun moveFrameTo(rect: RectF) {
+        val p = calibrateParams ?: return
+        p.x = rect.left.toInt()
+        p.y = rect.top.toInt()
+        p.width = rect.width().toInt()
+        p.height = rect.height().toInt()
+        applyCalibration(p)
     }
 
     private fun fabSize(): Int = 130
@@ -343,7 +409,27 @@ class CaptureService : Service() {
         }
     }
 
+    /**
+     * Scan the screen. The overlays (arrow, frame, button) are hidden first, so the screen
+     * capture of the chess.com app contains no overlay pixels. A fresh frame is taken about
+     * half a second later.
+     */
     fun captureAndAnalyze() {
+        mainHandler.post {
+            OverlayState.arrowFrom = -1
+            OverlayState.arrowTo = -1
+            arrowView?.visibility = View.INVISIBLE
+            calibrateView?.visibility = View.INVISIBLE
+            fabView?.visibility = View.INVISIBLE
+            arrowView?.invalidate()
+            mainHandler.postDelayed({ startScan() }, 550L)
+        }
+    }
+
+    private fun startScan() {
+        arrowView?.visibility = View.VISIBLE
+        calibrateView?.visibility = View.VISIBLE
+        fabView?.visibility = View.VISIBLE
         val current = latestFrame.get()
         val full = if (current != null && !current.isRecycled) {
             try {
@@ -357,15 +443,19 @@ class CaptureService : Service() {
             arrowView?.invalidate()
             return
         }
-        val frame = RectF(OverlayState.frame)
         OverlayState.status = "Scanning..."
         arrowView?.invalidate()
         worker.execute {
             try {
                 val side = OverlayState.whiteToMove
-                val fen = BoardDetector.detect(full, frame, side, classifier)
+                val flipped = OverlayState.flipped
+                // Snap to the chess.com board when it is found; otherwise use the manual frame.
+                val auto = ChessComBoardFinder.find(full)
+                val frame = auto ?: RectF(OverlayState.frame)
+                val fen = BoardDetector.detect(full, frame, side, flipped, classifier)
                 full.recycle()
                 mainHandler.post {
+                    if (auto != null) moveFrameTo(auto)
                     OverlayState.status = "FEN: $fen\nThinking..."
                     arrowView?.invalidate()
                     broadcastStatus("FEN: $fen\nThinking...")

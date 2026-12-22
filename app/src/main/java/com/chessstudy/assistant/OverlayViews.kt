@@ -19,6 +19,8 @@ object OverlayState {
     @Volatile var arrowTo = -1
     @Volatile var status = ""
     @Volatile var whiteToMove = true
+    @Volatile var flipped = false
+    @Volatile var adjusting = false
 }
 
 /** Full-screen, non-touchable view that draws the calibration frame, arrow and status text. */
@@ -57,10 +59,15 @@ class ArrowView(context: Context) : View(context) {
         val from = OverlayState.arrowFrom
         val to = OverlayState.arrowTo
         if (from in 0..63 && to in 0..63 && f.width() > 0f) {
-            val x1 = f.left + ((from % 8) + 0.5f) * f.width() / 8f
-            val y1 = f.top + ((from / 8) + 0.5f) * f.height() / 8f
-            val x2 = f.left + ((to % 8) + 0.5f) * f.width() / 8f
-            val y2 = f.top + ((to / 8) + 0.5f) * f.height() / 8f
+            val flipped = OverlayState.flipped
+            val fromRow = if (flipped) 7 - from / 8 else from / 8
+            val fromFile = if (flipped) 7 - from % 8 else from % 8
+            val toRow = if (flipped) 7 - to / 8 else to / 8
+            val toFile = if (flipped) 7 - to % 8 else to % 8
+            val x1 = f.left + (fromFile + 0.5f) * f.width() / 8f
+            val y1 = f.top + (fromRow + 0.5f) * f.height() / 8f
+            val x2 = f.left + (toFile + 0.5f) * f.width() / 8f
+            val y2 = f.top + (toRow + 0.5f) * f.height() / 8f
             val dx = x2 - x1
             val dy = y2 - y1
             val len = hypot(dx, dy)
@@ -120,10 +127,16 @@ class CalibrateView(
         style = Paint.Style.STROKE
         strokeWidth = 4f
     }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(230, 0, 210, 255)
+        style = Paint.Style.FILL
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         canvas.drawRect(1f, 1f, width - 1f, height - 1f, borderPaint)
+        // Resize handle in the bottom-right corner.
+        canvas.drawRect(width - corner * 0.5f, height - corner * 0.5f, width - 5f, height - 5f, handlePaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -153,11 +166,12 @@ class CalibrateView(
     }
 }
 
-/** Small draggable floating button. Tap = capture, drag = move. */
+/** Small draggable floating button. Tap = capture, long press = lock/unlock frame, drag = move. */
 class FloatingButtonView(
     context: Context,
     private val onTap: () -> Unit,
-    private val onDrag: (Int, Int) -> Unit
+    private val onDrag: (Int, Int) -> Unit,
+    private val onLongPress: () -> Unit = {}
 ) : View(context) {
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 30, 120, 220) }
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -169,8 +183,10 @@ class FloatingButtonView(
     private var downRawY = 0f
     private var lastRawX = 0f
     private var lastRawY = 0f
+    private var downTime = 0L
     private var moved = false
     private val slop = 16f
+    private val longPressMs = 550L
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -186,6 +202,7 @@ class FloatingButtonView(
                 downRawY = event.rawY
                 lastRawX = event.rawX
                 lastRawY = event.rawY
+                downTime = event.eventTime
                 moved = false
                 return true
             }
@@ -199,7 +216,9 @@ class FloatingButtonView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved) onTap()
+                if (!moved) {
+                    if (event.eventTime - downTime >= longPressMs) onLongPress() else onTap()
+                }
                 return true
             }
         }
