@@ -85,6 +85,11 @@ class CaptureService : Service() {
     @Volatile private var autoOn = false
     @Volatile private var scanning = false
     @Volatile private var scanEnabled = true
+    // Set while a scan waits for a capture frame taken after the highlights were hidden.
+    @Volatile private var wantFreshFrame = false
+    @Volatile private var freshFrom = 0L
+    // Incremented for every capture session, so old callbacks do nothing.
+    private var session = 0
     private var lastPlacement: String? = null
     private var lastPlacementFlipped = false
 
@@ -135,6 +140,8 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                releaseCapture()
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -176,6 +183,8 @@ class CaptureService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                // Single instance: drop any earlier capture run before this one starts.
+                releaseCapture()
                 startCapture(resultCode, data)
             }
         }
@@ -183,7 +192,7 @@ class CaptureService : Service() {
     }
 
     private fun startCapture(resultCode: Int, data: Intent) {
-        if (projection != null) return
+        val mySession = ++session
         val metrics = screenMetrics()
         screenW = metrics.widthPixels
         screenH = metrics.heightPixels
@@ -214,8 +223,14 @@ class CaptureService : Service() {
                 null
             } ?: return@setOnImageAvailableListener
             try {
+                if (mySession != session) return@setOnImageAvailableListener
                 val now = System.currentTimeMillis()
-                if (now - lastFrameTime < 400) return@setOnImageAvailableListener
+                if (now - lastFrameTime < 400) {
+                    // After hiding the highlights, accept the first frame that is new enough
+                    // even if it comes sooner than the normal throttle.
+                    if (!(wantFreshFrame && now >= freshFrom)) return@setOnImageAvailableListener
+                    wantFreshFrame = false
+                }
                 lastFrameTime = now
                 val plane = image.planes[0]
                 val buffer = plane.buffer
@@ -307,6 +322,14 @@ class CaptureService : Service() {
         hp.gravity = Gravity.TOP or Gravity.START
         hp.x = 0
         hp.y = 0
+        // Cover the status bar area too, so the view starts at screen y = 0.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            hp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            hp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         manager.addView(hv, hp)
         highlightView = hv
         highlightParams = hp
@@ -323,6 +346,13 @@ class CaptureService : Service() {
             PixelFormat.TRANSLUCENT
         )
         bp.gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            bp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         manager.addView(bv, bp)
         bubbleView = bv
         bubbleParams = bp
@@ -399,11 +429,13 @@ class CaptureService : Service() {
     fun captureAndAnalyze() {
         if (scanning) return
         scanning = true
+        val hideAt = System.currentTimeMillis()
+        freshFrom = hideAt + HIDE_SETTLE_MS
+        wantFreshFrame = true
         mainHandler.post {
             highlightView?.visibility = View.INVISIBLE
             refreshViews()
         }
-        val hideAt = System.currentTimeMillis()
         mainHandler.postDelayed({ grabCleanFrame(hideAt, 0) }, 220L)
     }
 
@@ -413,11 +445,12 @@ class CaptureService : Service() {
 
     private fun grabCleanFrame(hideAt: Long, attempt: Int) {
         if (frameTime.get() < hideAt + HIDE_SETTLE_MS) {
-            if (attempt < 8) {
+            if (attempt < 20) {
                 mainHandler.postDelayed({ grabCleanFrame(hideAt, attempt + 1) }, 80L)
                 return
             }
         }
+        wantFreshFrame = false
         showOverlays()
         val current = latestFrame.get()
         val full = if (current != null && !current.isRecycled) {
@@ -608,31 +641,22 @@ class CaptureService : Service() {
         sendBroadcast(i)
     }
 
-    private fun removeOverlays() {
-        val manager = wm ?: return
-        try {
-            highlightView?.let { manager.removeView(it) }
-        } catch (e: Exception) {
-        }
-        try {
-            bubbleView?.let { manager.removeView(it) }
-        } catch (e: Exception) {
-        }
-        highlightView = null
-        bubbleView = null
-    }
-
-    override fun onDestroy() {
+    /** Stops the current capture session and removes its overlays. Safe to call more than once. */
+    private fun releaseCapture() {
+        session++
         autoOn = false
+        scanning = false
+        wantFreshFrame = false
         autoHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
         removeOverlays()
         try {
-            virtualDisplay?.release()
+            imageReader?.setOnImageAvailableListener(null, null)
+            imageReader?.close()
         } catch (e: Exception) {
         }
         try {
-            imageReader?.close()
+            virtualDisplay?.release()
         } catch (e: Exception) {
         }
         try {
@@ -648,6 +672,31 @@ class CaptureService : Service() {
         captureThread = null
         val old = latestFrame.getAndSet(null)
         if (old != null && !old.isRecycled) old.recycle()
+        lastFrameTime = 0L
+        frameTime.set(0L)
+        lastPlacement = null
+        OverlayState.highlightFrom = -1
+        OverlayState.highlightTo = -1
+        OverlayState.movePiece = ""
+        OverlayState.moveText = ""
+    }
+
+    private fun removeOverlays() {
+        val manager = wm ?: return
+        try {
+            highlightView?.let { manager.removeView(it) }
+        } catch (e: Exception) {
+        }
+        try {
+            bubbleView?.let { manager.removeView(it) }
+        } catch (e: Exception) {
+        }
+        highlightView = null
+        bubbleView = null
+    }
+
+    override fun onDestroy() {
+        releaseCapture()
         worker.shutdownNow()
         broadcastStatus("Status: stopped")
         super.onDestroy()

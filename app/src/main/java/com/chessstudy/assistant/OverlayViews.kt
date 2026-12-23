@@ -47,14 +47,22 @@ class HighlightView(context: Context) : View(context) {
         strokeWidth = 7f
     }
 
+    private val loc = IntArray(2)
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val f = OverlayState.frame
         if (f.width() <= 0f || f.height() <= 0f) return
         val from = OverlayState.highlightFrom
         val to = OverlayState.highlightTo
+        // OverlayState.frame is in screen pixels. The window can start below the status
+        // bar, so shift the canvas by the view's real position on the screen.
+        getLocationOnScreen(loc)
+        canvas.save()
+        canvas.translate(-loc[0].toFloat(), -loc[1].toFloat())
         if (from in 0..63) drawSquare(canvas, f, from, fromFill, fromStroke)
         if (to in 0..63) drawSquare(canvas, f, to, toFill, toStroke)
+        canvas.restore()
     }
 
     private fun drawSquare(canvas: Canvas, f: RectF, idx: Int, fill: Paint, stroke: Paint) {

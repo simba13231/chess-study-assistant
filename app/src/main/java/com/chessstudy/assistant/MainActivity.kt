@@ -100,6 +100,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Allow the floating overlay first (step 1)", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
+            // Kill any earlier run first, so only one capture session and one overlay exist.
+            stopService(Intent(this, CaptureService::class.java))
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
