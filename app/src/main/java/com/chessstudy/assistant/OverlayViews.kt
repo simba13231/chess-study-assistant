@@ -76,12 +76,12 @@ class HighlightView(context: Context) : View(context) {
 }
 
 /**
- * Small draggable bubble. Shows the piece and the move (for example "♖ d7→d8").
- * Tap = turn scanning on/off. Drag = move the bubble anywhere.
+ * Small draggable bubble. Shows only the piece and the move (for example "♖ d7→d8").
+ * Drag = move the bubble anywhere. It has no scan button; scanning is turned on and off
+ * with the switch in the app.
  */
 class BubbleView(
     context: Context,
-    private val onTap: () -> Unit,
     private val onDrag: (Int, Int) -> Unit
 ) : View(context) {
     private val density = resources.displayMetrics.density
@@ -90,39 +90,46 @@ class BubbleView(
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(220, 255, 255, 255)
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f * density
+        strokeWidth = 2f * density
     }
     private val piecePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        textSize = 40f * density
+        textSize = 26f * density
         setShadowLayer(3f, 0f, 2f, Color.BLACK)
     }
     private val movePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
-        textSize = 15f * density
+        textSize = 11f * density
     }
     private var downRawX = 0f
     private var downRawY = 0f
     private var lastRawX = 0f
     private var lastRawY = 0f
     private var moved = false
-    private val slop = 14f * density
+    private val slop = 10f * density
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
-        val r = min(width, height) / 2f - 2f
+        val r = min(width, height) / 2f - 1.5f * density
         val on = OverlayState.scanningOn
         canvas.drawCircle(cx, cy, r, if (on) bgOn else bgOff)
         canvas.drawCircle(cx, cy, r, ring)
-        val piece = OverlayState.movePiece.ifEmpty { "♟" }
-        canvas.drawText(piece, cx, cy + 2f * density, piecePaint)
-        val move = OverlayState.moveText.ifEmpty { if (on) "..." else "off" }
-        canvas.drawText(move, cx, cy + 32f * density, movePaint)
+        val piece = OverlayState.movePiece
+        if (piece.isNotEmpty()) {
+            canvas.drawText(piece, cx, cy + 3f * density, piecePaint)
+        }
+        val move = OverlayState.moveText
+        val label = when {
+            !on -> "off"
+            move.isNotEmpty() -> move
+            else -> "..."
+        }
+        canvas.drawText(label, cx, cy + 21f * density, movePaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -144,11 +151,7 @@ class BubbleView(
                 lastRawY = event.rawY
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                if (!moved) onTap()
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> return true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
         }
         return super.onTouchEvent(event)
     }

@@ -58,6 +58,11 @@ class CaptureService : Service() {
         private const val NOTIF_ID = 4242
         private const val PREFS = "chess_assistant_prefs"
 
+        /** Starting piece placement in engine order (index 0 = a8). */
+        private const val START_PLACEMENT =
+            "rnbqkbnr" + "pppppppp" + "........" + "........" +
+                "........" + "........" + "PPPPPPPP" + "RNBQKBNR"
+
         /** The screen is scanned once every 3 seconds while scanning is on. */
         private const val SCAN_INTERVAL_MS = 3000L
 
@@ -121,7 +126,7 @@ class CaptureService : Service() {
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Chess assistant running")
-            .setContentText("Scans every 3 seconds. The bubble shows the best move. Tap it to pause.")
+            .setContentText("Scans every 3 seconds. The bubble shows your best move.")
             .setSmallIcon(android.R.drawable.ic_menu_search)
             .setOngoing(true)
             .build()
@@ -308,11 +313,7 @@ class CaptureService : Service() {
 
         // Small draggable bubble. It is the only touchable window.
         val size = bubbleSize()
-        val bv = BubbleView(
-            this,
-            { setScanning(!scanEnabled) },
-            { dx, dy -> moveBubble(dx, dy) }
-        )
+        val bv = BubbleView(this) { dx, dy -> moveBubble(dx, dy) }
         val bp = WindowManager.LayoutParams(
             size, size, max(0, screenW - size - 16), (screenH * 0.30f).toInt(),
             overlayType(),
@@ -327,7 +328,7 @@ class CaptureService : Service() {
         bubbleParams = bp
     }
 
-    private fun bubbleSize(): Int = (136 * resources.displayMetrics.density).toInt()
+    private fun bubbleSize(): Int = (78 * resources.displayMetrics.density).toInt()
 
     private fun refreshViews() {
         highlightView?.invalidate()
@@ -381,7 +382,7 @@ class CaptureService : Service() {
                 OverlayState.moveText = ""
                 refreshViews()
             }
-            broadcastStatus("Status: scanning off. Tap the bubble to turn it on.")
+            broadcastStatus("Status: scanning is off. Turn it on with the switch in the app.")
         } else {
             if (autoOn) autoHandler.postDelayed(autoTick, 150L)
             broadcastStatus("Status: scanning every 3 seconds.")
@@ -391,35 +392,29 @@ class CaptureService : Service() {
     // ---------------------------------------------------------------- scan
 
     /**
-     * Scan the screen now. The highlights and the bubble are hidden first, so the
-     * screen capture of the chess.com app contains no overlay pixels. A fresh frame is
-     * taken about half a second later.
+     * Scan the screen now. The square highlights are hidden for a moment, so the
+     * screen capture of the chess.com board contains no highlight pixels. The bubble and
+     * the last move stay on screen the whole time, so they never disappear.
      */
     fun captureAndAnalyze() {
         if (scanning) return
         scanning = true
         mainHandler.post {
-            OverlayState.highlightFrom = -1
-            OverlayState.highlightTo = -1
-            OverlayState.movePiece = ""
-            OverlayState.moveText = ""
             highlightView?.visibility = View.INVISIBLE
-            bubbleView?.visibility = View.INVISIBLE
             refreshViews()
         }
         val hideAt = System.currentTimeMillis()
-        mainHandler.postDelayed({ grabCleanFrame(hideAt, 0) }, 550L)
+        mainHandler.postDelayed({ grabCleanFrame(hideAt, 0) }, 220L)
     }
 
     private fun showOverlays() {
         highlightView?.visibility = View.VISIBLE
-        bubbleView?.visibility = View.VISIBLE
     }
 
     private fun grabCleanFrame(hideAt: Long, attempt: Int) {
         if (frameTime.get() < hideAt + HIDE_SETTLE_MS) {
-            if (attempt < 5) {
-                mainHandler.postDelayed({ grabCleanFrame(hideAt, attempt + 1) }, 180L)
+            if (attempt < 8) {
+                mainHandler.postDelayed({ grabCleanFrame(hideAt, attempt + 1) }, 80L)
                 return
             }
         }
@@ -468,16 +463,49 @@ class CaptureService : Service() {
                 val flipped = BoardDetector.autoFlipped(squares, OverlayState.flipped)
                 val placement = BoardDetector.placement(squares, flipped)
 
+                // My color is the color at the bottom of the board on screen.
+                val playerWhite = !flipped
+
                 // Auto side to move: compare with the last position and see whose piece moved.
-                var whiteToMove = OverlayState.whiteToMove
+                // The other color is to move. On the first scan, use the player's color,
+                // except for a full starting position, where White always moves first.
                 val prevPlacement = lastPlacement
-                if (prevPlacement != null && lastPlacementFlipped == flipped && placement != prevPlacement) {
-                    val moved = movedColor(prevPlacement, placement)
-                    if (moved == 'w') whiteToMove = false
-                    else if (moved == 'b') whiteToMove = true
+                val whiteToMove: Boolean = if (prevPlacement == null || lastPlacementFlipped != flipped) {
+                    if (placement == START_PLACEMENT) true else playerWhite
+                } else if (placement != prevPlacement) {
+                    when (movedColor(prevPlacement, placement)) {
+                        'w' -> false
+                        'b' -> true
+                        else -> OverlayState.whiteToMove
+                    }
+                } else {
+                    OverlayState.whiteToMove
                 }
                 lastPlacement = placement
                 lastPlacementFlipped = flipped
+
+                // Only play the player's color. When it is the opponent's turn, show no move.
+                if (whiteToMove != playerWhite) {
+                    mainHandler.post {
+                        if (auto != null) moveFrameTo(auto)
+                        if (OverlayState.flipped != flipped) {
+                            OverlayState.flipped = flipped
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()
+                        }
+                        if (OverlayState.whiteToMove != whiteToMove) {
+                            OverlayState.whiteToMove = whiteToMove
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("white", whiteToMove).apply()
+                        }
+                        OverlayState.highlightFrom = -1
+                        OverlayState.highlightTo = -1
+                        OverlayState.movePiece = ""
+                        OverlayState.moveText = ""
+                        refreshViews()
+                        broadcastStatus("Status: opponent's turn. Waiting for your move.")
+                    }
+                    finishScan()
+                    return@execute
+                }
 
                 val fen = BoardDetector.fenFromSquares(squares, flipped, whiteToMove)
                 mainHandler.post {

@@ -3,14 +3,16 @@
 An offline chess study and puzzle helper for Android, made for the chess.com mobile app.
 
 - Screen capture with `MediaProjection` (Android 14+ foreground service).
-- Finds the chess.com board on the screen automatically (green, brown and blue board themes)
-  and snaps the frame to it. A manual frame is still there when the board is not found.
+- Finds the chess.com board on the screen automatically (green, brown and blue board themes),
+  fits the 8x8 grid to the board and snaps the frame to it. Falls back to the last frame when
+  the board is not found.
 - Reads the 64 squares with bundled chess.com piece sprites (neo, classic, wood and glass sets).
   No model download, no network.
 - Built-in pure Kotlin chess engine with a UCI-style wrapper (`position fen ...`,
   `go depth 12` -> `bestmove e2e4`).
-- Floating overlay: a draggable bubble that shows the best move, and a touch-through layer
-  that highlights the piece to move and the square to move it to (no arrow, no text at the top).
+- Floating overlay: a small draggable bubble that shows the best move for your color, and a
+  touch-through layer that highlights the piece to move and the square to move it to (no arrow,
+  no text at the top). The bubble stays on screen and has no scan button.
 - No runtime downloads. All code, sprites and the engine are inside the APK.
 
 ## Build without a PC
@@ -27,16 +29,20 @@ Local build needs Android SDK and JDK 17: `gradle :app:assembleDebug`.
 2. Tap **1. Allow floating overlay** and allow "Display over other apps".
 3. Tap **2. Start screen capture** and allow screen recording.
 4. Open the chess.com app and start a game or puzzle.
-5. Scanning is on by default and runs every 3 seconds. Each scan hides the overlays for about
-   half a second, takes a fresh screen frame, finds the board, reads the pieces, and runs the
-   engine. The bubble shows the piece and the move (for example ♖ d7→d8). Two squares light up
-   on the board: the piece to move and the square to move it to.
-6. Auto calibration: the board side (White/Black at bottom) and the side to move are found
-   from the pieces (home ranks) and from whose piece just moved. You can still set them by
-   hand with **Side to move** / **Board** buttons.
-7. Turn scanning off with the **Scan every 3 seconds** switch in the app, or tap the bubble.
-   Drag the bubble anywhere on the screen. Only the bubble takes touches; the board stays
-   fully usable, so touches on the board go to the chess.com app.
+5. Scanning is on by default and runs every 3 seconds. Each scan hides the square highlights
+   for a moment, takes a fresh screen frame, finds the board, fits the 8x8 grid to the board,
+   reads the pieces, and runs the engine. The small bubble shows your piece and move (for
+   example ♖ d7→d8) and stays on screen all the time. Two squares light up on the board: the
+   piece to move and the square to move it to.
+6. Auto calibration: the board grid is fitted to the board on screen. The board side
+   (White/Black at bottom) comes from the pieces (home ranks). Your color is the color at
+   the bottom of the board. The side to move comes from whose piece just moved, and the
+   engine only shows moves for your color. When it is the opponent's turn, no move is shown.
+   You can still set the side and the board side by hand with the **Side to move** / **Board**
+   buttons.
+7. Turn scanning on or off with the **Scan every 3 seconds** switch in the app.
+   Drag the bubble anywhere on the screen. The bubble has no scan button. Only the bubble
+   takes touches; the board stays fully usable, so touches on the board go to the chess.com app.
 
 ## Classifier
 

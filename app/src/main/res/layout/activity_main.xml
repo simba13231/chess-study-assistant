@@ -21,7 +21,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Offline only. No downloads. Made for the chess.com mobile app. It scans the screen every 3 seconds: it finds the board, sets the board side and whose turn it is, highlights the piece and the square to move to, and shows the move in a draggable bubble. Tap the bubble or use the switch to turn scanning off."
+            android:text="Offline only. No downloads. Made for the chess.com mobile app. It scans the screen every 3 seconds: it finds the board, sets the board side, detects your color, and shows moves for your color only. The piece and the square to move to are highlighted, and the move shows in a small draggable bubble. Use the switch to turn scanning on or off."
             android:textSize="13sp" />
 
         <Button
