@@ -442,18 +442,14 @@ class CaptureService : Service() {
     private fun analyze(full: Bitmap) {
         worker.execute {
             try {
+                // Auto find the board. If it is not found, always scan the hardcoded
+                // chess.com board box, so the app never stops on "no board".
                 val auto = ChessComBoardFinder.find(full)
-                val frame = auto ?: RectF(OverlayState.frame)
-                if (frame.width() < 80f || frame.height() < 80f) {
-                    full.recycle()
-                    postStatus("No board found. Open a chess.com game.")
-                    finishScan()
-                    return@execute
-                }
+                val frame = auto ?: ChessComBoardFinder.fallback(full.width, full.height)
+                mainHandler.post { moveFrameTo(frame) }
                 val squares = BoardDetector.readSquares(full, frame, classifier)
                 full.recycle()
                 if (!BoardDetector.isPlausible(squares)) {
-                    mainHandler.post { if (auto != null) moveFrameTo(auto) }
                     postStatus("No chess position on screen yet.")
                     finishScan()
                     return@execute
@@ -487,7 +483,6 @@ class CaptureService : Service() {
                 // Only play the player's color. When it is the opponent's turn, show no move.
                 if (whiteToMove != playerWhite) {
                     mainHandler.post {
-                        if (auto != null) moveFrameTo(auto)
                         if (OverlayState.flipped != flipped) {
                             OverlayState.flipped = flipped
                             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()
@@ -509,7 +504,6 @@ class CaptureService : Service() {
 
                 val fen = BoardDetector.fenFromSquares(squares, flipped, whiteToMove)
                 mainHandler.post {
-                    if (auto != null) moveFrameTo(auto)
                     if (OverlayState.flipped != flipped) {
                         OverlayState.flipped = flipped
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()

@@ -15,7 +15,7 @@ import kotlin.math.abs
  */
 object ChessComBoardFinder {
 
-    private const val TOL = 30
+    private const val TOL = 20
     private const val TOL_CELL = 45
 
     // light R,G,B then dark R,G,B
@@ -24,6 +24,17 @@ object ChessComBoardFinder {
         intArrayOf(240, 217, 181, 181, 136, 99),   // brown
         intArrayOf(222, 227, 230, 140, 162, 173)   // blue
     )
+
+    /**
+     * Hardcoded board box for the chess.com app, used when no board is found.
+     * The board uses the full screen width and is square. The top edge is at 31.4% of
+     * the screen height (measured on the chess.com puzzle screen).
+     */
+    fun fallback(W: Int, H: Int): RectF {
+        val size = W.toFloat()
+        val top = (H * 0.314f).coerceIn(0f, maxOf(0f, H - size))
+        return RectF(0f, top, size, top + size)
+    }
 
     fun find(full: Bitmap): RectF? {
         val W = full.width

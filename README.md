@@ -4,8 +4,9 @@ An offline chess study and puzzle helper for Android, made for the chess.com mob
 
 - Screen capture with `MediaProjection` (Android 14+ foreground service).
 - Finds the chess.com board on the screen automatically (green, brown and blue board themes),
-  fits the 8x8 grid to the board and snaps the frame to it. Falls back to the last frame when
-  the board is not found.
+  fits the 8x8 grid to the board and snaps the frame to it. If the board is not found, it
+  always scans a hardcoded chess.com board box (full screen width, square, top at 31.4% of
+  the screen height), so scanning never stops on "no board".
 - Reads the 64 squares with bundled chess.com piece sprites (neo, classic, wood and glass sets).
   No model download, no network.
 - Built-in pure Kotlin chess engine with a UCI-style wrapper (`position fen ...`,
