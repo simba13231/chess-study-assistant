@@ -23,8 +23,8 @@ class ChessComClassifier private constructor(private val templates: List<Templat
         /** Size the square and the sprites are compared at. */
         private const val N = 32
 
-        /** Max grid offset tried, in N-pixels (about 1 square pixel). */
-        private const val SHIFT = 1
+        /** Max grid offset tried, in N-pixels (about 6 screen pixels on a 1080 wide screen). */
+        private const val SHIFT = 2
         private const val TOP_K = 8
 
         /** Below this, a square is plain background (no piece). */

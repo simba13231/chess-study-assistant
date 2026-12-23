@@ -115,20 +115,25 @@ object ChessComBoardFinder {
             }
             if (matched < 0.45f * bw * bh) continue
 
-            // Fit the 8x8 grid to the checkerboard pattern around the rough box.
-            val grid = fitGrid(px, gw, gh, theme, x0.toFloat(), y0.toFloat(), (bw + bh) / 2f)
-            val score = grid[3].toInt()
+            // Fit the 8x8 grid to the checkerboard pattern around the rough box. Keep the
+            // box as it is when the fit is only about equal (the fit can drift a few pixels
+            // on a flat score). Use the fit only when it is clearly better.
+            val l0 = x0.toFloat()
+            val t0 = y0.toFloat()
+            val s0 = (bw + bh) / 2f
+            val baseScore = gridScore(px, gw, gh, theme, l0, t0, s0)
+            val grid = fitGrid(px, gw, gh, theme, l0, t0, s0)
+            val useFit = grid[3].toInt() > baseScore + 15
+            val score = if (useFit) grid[3].toInt() else baseScore
             if (score < 160) continue
             if (score > bestScore) {
                 bestScore = score
+                val gl = if (useFit) grid[0] else l0
+                val gt = if (useFit) grid[1] else t0
+                val gs = if (useFit) grid[2] else s0
                 val sx = W.toFloat() / gw
                 val sy = H.toFloat() / gh
-                best = RectF(
-                    grid[0] * sx,
-                    grid[1] * sy,
-                    (grid[0] + grid[2]) * sx,
-                    (grid[1] + grid[2]) * sy
-                )
+                best = RectF(gl * sx, gt * sy, (gl + gs) * sx, (gt + gs) * sy)
             }
         }
         return best
@@ -145,7 +150,7 @@ object ChessComBoardFinder {
         var bestL = l0
         var bestT = t0
         var bestS = s0
-        var bestScore = -1f
+        var bestScore = gridScore(px, gw, gh, theme, l0, t0, s0).toFloat()
 
         val span = s0 * 0.14f
         val step0 = s0 / 16f
