@@ -9,8 +9,8 @@ An offline chess study and puzzle helper for Android, made for the chess.com mob
   No model download, no network.
 - Built-in pure Kotlin chess engine with a UCI-style wrapper (`position fen ...`,
   `go depth 12` -> `bestmove e2e4`).
-- Floating overlay: a draggable ♟ button, a touch-through frame, and an arrow view that draws
-  the best move on top of the chess.com app.
+- Floating overlay: a draggable bubble that shows the best move, and a touch-through layer
+  that highlights the piece to move and the square to move it to (no arrow, no text at the top).
 - No runtime downloads. All code, sprites and the engine are inside the APK.
 
 ## Build without a PC
@@ -27,16 +27,16 @@ Local build needs Android SDK and JDK 17: `gradle :app:assembleDebug`.
 2. Tap **1. Allow floating overlay** and allow "Display over other apps".
 3. Tap **2. Start screen capture** and allow screen recording.
 4. Open the chess.com app and start a game or puzzle.
-5. Auto scan is on. It checks the screen about once a second without hiding the overlays.
-   When the board changes, it hides its overlays for half a second, takes a fresh screen frame,
-   finds the board, snaps the cyan frame to it, reads the pieces, runs the engine, and draws an
-   arrow for the best move. Status text (FEN and best move) shows at the top.
+5. Scanning is on by default and runs every 3 seconds. Each scan hides the overlays for about
+   half a second, takes a fresh screen frame, finds the board, reads the pieces, and runs the
+   engine. The bubble shows the piece and the move (for example ♖ d7→d8). Two squares light up
+   on the board: the piece to move and the square to move it to.
 6. Auto calibration: the board side (White/Black at bottom) and the side to move are found
    from the pieces (home ranks) and from whose piece just moved. You can still set them by
-   hand with **Side to move** / **Board** buttons, or tap the floating ♟ button to scan now.
-7. Touches on the board go to the chess.com app. The cyan frame only takes touches when you
-   unlock it: long-press ♟ (or use **Unlock or lock frame for dragging** in the app). Then drag
-   the frame or its bottom-right handle. Lock it again before you play.
+   hand with **Side to move** / **Board** buttons.
+7. Turn scanning off with the **Scan every 3 seconds** switch in the app, or tap the bubble.
+   Drag the bubble anywhere on the screen. Only the bubble takes touches; the board stays
+   fully usable, so touches on the board go to the chess.com app.
 
 ## Classifier
 

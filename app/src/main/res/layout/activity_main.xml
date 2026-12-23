@@ -21,7 +21,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Offline only. No downloads. Made for the chess.com mobile app. After start it scans the screen by itself: it finds the board, sets the board side and whose turn it is, and draws the best move on top."
+            android:text="Offline only. No downloads. Made for the chess.com mobile app. It scans the screen every 3 seconds: it finds the board, sets the board side and whose turn it is, highlights the piece and the square to move to, and shows the move in a draggable bubble. Tap the bubble or use the switch to turn scanning off."
             android:textSize="13sp" />
 
         <Button
@@ -45,11 +45,19 @@
             android:layout_marginTop="10dp"
             android:text="Stop assistant" />
 
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switchScan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:checked="true"
+            android:text="Scan every 3 seconds" />
+
         <Button
             android:id="@+id/btnSide"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="10dp"
             android:text="Side to move: White" />
 
         <Button
@@ -60,18 +68,11 @@
             android:text="Board: White at bottom" />
 
         <Button
-            android:id="@+id/btnFrame"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="Unlock or lock frame for dragging" />
-
-        <Button
             android:id="@+id/btnAnalyze"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Scan board now (auto scan is always on)" />
+            android:text="Scan board now" />
 
         <TextView
             android:id="@+id/txtStatus"

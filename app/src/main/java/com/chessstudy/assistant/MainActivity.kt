@@ -16,6 +16,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
@@ -23,6 +24,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtStatus: TextView
     private lateinit var btnSide: Button
     private lateinit var btnFlip: Button
+    private lateinit var switchScan: SwitchCompat
+    private var updatingSwitch = false
 
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -46,6 +49,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val s = intent?.getStringExtra(CaptureService.EXTRA_STATUS) ?: return
             txtStatus.text = s
+            syncSwitch()
         }
     }
 
@@ -56,12 +60,28 @@ class MainActivity : AppCompatActivity() {
         txtStatus = findViewById(R.id.txtStatus)
         btnSide = findViewById(R.id.btnSide)
         btnFlip = findViewById(R.id.btnFlip)
+        switchScan = findViewById(R.id.switchScan)
 
         val prefs = getSharedPreferences("chess_assistant_prefs", MODE_PRIVATE)
         OverlayState.whiteToMove = prefs.getBoolean("white", true)
         OverlayState.flipped = prefs.getBoolean("flipped", false)
+        OverlayState.scanningOn = prefs.getBoolean("scan_on", true)
         updateSideButton()
         updateFlipButton()
+        syncSwitch()
+
+        switchScan.setOnCheckedChangeListener { _, checked ->
+            if (updatingSwitch) return@setOnCheckedChangeListener
+            OverlayState.scanningOn = checked
+            getSharedPreferences("chess_assistant_prefs", MODE_PRIVATE)
+                .edit().putBoolean("scan_on", checked).apply()
+            val i = Intent(this, CaptureService::class.java).apply {
+                action = CaptureService.ACTION_SET_SCAN
+                putExtra(CaptureService.EXTRA_SCAN, checked)
+            }
+            startService(i)
+            txtStatus.text = if (checked) "Status: scanning every 3 seconds" else "Status: scanning off"
+        }
 
         findViewById<Button>(R.id.btnOverlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
@@ -120,16 +140,16 @@ class MainActivity : AppCompatActivity() {
             startService(i)
         }
 
-        findViewById<Button>(R.id.btnFrame).setOnClickListener {
-            val i = Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_TOGGLE_ADJUST)
-            startService(i)
-        }
-
         findViewById<Button>(R.id.btnAnalyze).setOnClickListener {
-            // Ask the running service to scan now (same as tapping the floating button).
             val i = Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_SCAN)
             startService(i)
         }
+    }
+
+    private fun syncSwitch() {
+        updatingSwitch = true
+        switchScan.isChecked = OverlayState.scanningOn
+        updatingSwitch = false
     }
 
     private fun updateSideButton() {
@@ -144,6 +164,11 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         val filter = IntentFilter(CaptureService.ACTION_STATUS)
         ContextCompat.registerReceiver(this, statusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncSwitch()
     }
 
     override fun onStop() {
