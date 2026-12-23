@@ -34,7 +34,9 @@ import com.chessstudy.assistant.board.PieceClassifier
 import com.chessstudy.assistant.engine.UciEngine
 import com.chessstudy.assistant.engine.squareFromName
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.max
 
 class CaptureService : Service() {
@@ -55,9 +57,19 @@ class CaptureService : Service() {
         private const val CHANNEL_ID = "chess_assistant"
         private const val NOTIF_ID = 4242
         private const val PREFS = "chess_assistant_prefs"
+
+        /** How often the auto loop looks at the screen for a change. */
+        private const val AUTO_TICK_MS = 900L
+
+        /** Cells (of 16x16) that must change before the board counts as changed. */
+        private const val CHANGE_CELLS = 3
+
+        /** Millisecond between the latest frame and the moment the overlays were hidden. */
+        private const val HIDE_SETTLE_MS = 150L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val autoHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val engine = UciEngine()
     // chess.com sprite matcher from the bundled assets; simple heuristic if assets are missing.
@@ -65,7 +77,16 @@ class CaptureService : Service() {
         ChessComClassifier.load(assets) ?: HeuristicClassifier()
     }
     private val latestFrame = AtomicReference<Bitmap?>(null)
+    private val frameTime = AtomicLong(0L)
     private var adjusting = false
+
+    // Auto mode state.
+    @Volatile private var autoOn = false
+    @Volatile private var scanning = false
+    private var referenceSig: IntArray? = null
+    private var pendingSig: IntArray? = null
+    private var lastPlacement: String? = null
+    private var lastPlacementFlipped = false
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -107,7 +128,7 @@ class CaptureService : Service() {
     private fun buildNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Chess assistant running")
-            .setContentText("Tap the floating chess button to scan the board")
+            .setContentText("Auto scan is on. It finds the board and shows the best move.")
             .setSmallIcon(android.R.drawable.ic_menu_search)
             .setOngoing(true)
             .build()
@@ -129,6 +150,9 @@ class CaptureService : Service() {
                 val flipped = intent.getBooleanExtra(EXTRA_FLIP, false)
                 OverlayState.flipped = flipped
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()
+                // A manual change starts a new move-history track.
+                lastPlacement = null
+                refreshReference(0L)
                 val label = if (flipped) "Black at bottom" else "White at bottom"
                 OverlayState.status = "Board: $label"
                 arrowView?.invalidate()
@@ -138,6 +162,7 @@ class CaptureService : Service() {
                 val white = intent.getBooleanExtra(EXTRA_WHITE, true)
                 OverlayState.whiteToMove = white
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("white", white).apply()
+                refreshReference(0L)
                 val label = if (white) "White to move" else "Black to move"
                 OverlayState.status = label
                 arrowView?.invalidate()
@@ -206,8 +231,14 @@ class CaptureService : Service() {
                 padded.copyPixelsFromBuffer(buffer)
                 val frame = Bitmap.createBitmap(padded, 0, 0, screenW, screenH)
                 padded.recycle()
+                frameTime.set(now)
                 val old = latestFrame.getAndSet(frame)
-                if (old != null && !old.isRecycled) old.recycle()
+                // Recycle the old frame a bit later, so a reader thread that still holds it can copy it.
+                if (old != null && old !== frame) {
+                    mainHandler.postDelayed({
+                        if (!old.isRecycled && old !== latestFrame.get()) old.recycle()
+                    }, 1500L)
+                }
             } catch (e: Exception) {
                 broadcastStatus("Frame error: " + (e.message ?: e.javaClass.simpleName))
             } finally {
@@ -226,7 +257,10 @@ class CaptureService : Service() {
             captureHandler
         )
         setupOverlay()
-        broadcastStatus("Status: running. Open the chess.com app, then tap ♟")
+        autoOn = true
+        autoHandler.removeCallbacksAndMessages(null)
+        autoHandler.postDelayed(autoTick, 800L)
+        broadcastStatus("Status: auto scan on. Open a chess.com game.")
     }
 
     @Suppress("DEPRECATION")
@@ -260,7 +294,7 @@ class CaptureService : Service() {
         )
         OverlayState.arrowFrom = -1
         OverlayState.arrowTo = -1
-        OverlayState.status = if (OverlayState.whiteToMove) "White to move" else "Black to move"
+        OverlayState.status = "Auto scan on. Waiting for the board..."
 
         val av = ArrowView(this)
         val ap = WindowManager.LayoutParams(
@@ -290,6 +324,7 @@ class CaptureService : Service() {
                     p.x += dx
                     p.y += dy
                     applyCalibration(p)
+                    refreshReference(0L)
                 }
             },
             { delta ->
@@ -299,6 +334,7 @@ class CaptureService : Service() {
                     p.width = ns
                     p.height = ns
                     applyCalibration(p)
+                    refreshReference(0L)
                 }
             },
             { }
@@ -359,7 +395,7 @@ class CaptureService : Service() {
         val msg = if (on) {
             "Frame unlocked. Drag the frame or its bottom-right corner. Long-press ♟ to lock it."
         } else {
-            "Frame locked. Touches go to the chess.com app."
+            "Frame locked. Auto scan is running."
         }
         OverlayState.status = msg
         arrowView?.invalidate()
@@ -409,27 +445,149 @@ class CaptureService : Service() {
         }
     }
 
+    // ---------------------------------------------------------------- auto loop
+
+    private val autoTick = object : Runnable {
+        override fun run() {
+            if (!autoOn) return
+            try {
+                autoPoll()
+            } catch (e: Exception) {
+                // Ignore a bad frame and try again on the next tick.
+            }
+            autoHandler.postDelayed(this, AUTO_TICK_MS)
+        }
+    }
+
     /**
-     * Scan the screen. The overlays (arrow, frame, button) are hidden first, so the screen
-     * capture of the chess.com app contains no overlay pixels. A fresh frame is taken about
-     * half a second later.
+     * Cheap check without hiding the overlays: compare a 16x16 brightness grid of the board
+     * area with the last clean reading. The arrow and frame are static, so a real board change
+     * (a move, a new puzzle, a new screen) stands out. A scan starts only after the board
+     * looks stable on two ticks in a row.
+     */
+    private fun autoPoll() {
+        if (scanning) return
+        val frame = latestFrame.get() ?: return
+        if (frame.isRecycled) return
+        val rect = RectF(OverlayState.frame)
+        if (rect.width() < 80f || rect.height() < 80f) return
+        val sig = signature(frame, rect)
+        val ref = referenceSig
+        val changed = ref == null || cellsDiffer(sig, ref) >= CHANGE_CELLS
+        if (changed) {
+            val pending = pendingSig
+            if (pending != null && cellsDiffer(sig, pending) <= 1) {
+                pendingSig = null
+                captureAndAnalyze()
+            } else {
+                pendingSig = sig
+            }
+        } else {
+            pendingSig = null
+        }
+    }
+
+    /** 16x16 grid of average brightness over the board area (0..255 per cell). */
+    private fun signature(frame: Bitmap, rect: RectF): IntArray {
+        val grid = 16
+        val out = IntArray(grid * grid)
+        val w = frame.width
+        val h = frame.height
+        val cw = rect.width() / grid
+        val ch = rect.height() / grid
+        val shifts = floatArrayOf(-0.18f, 0.18f)
+        for (gy in 0 until grid) {
+            val cy = rect.top + (gy + 0.5f) * ch
+            for (gx in 0 until grid) {
+                val cx = rect.left + (gx + 0.5f) * cw
+                var sum = 0
+                var cnt = 0
+                for (sy in shifts) {
+                    val y = (cy + sy * ch).toInt()
+                    if (y !in 0 until h) continue
+                    for (sx in shifts) {
+                        val x = (cx + sx * cw).toInt()
+                        if (x !in 0 until w) continue
+                        val c = frame.getPixel(x, y)
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        sum += (r * 77 + g * 150 + b * 29) shr 8
+                        cnt++
+                    }
+                }
+                out[gy * grid + gx] = if (cnt > 0) sum / cnt else 0
+            }
+        }
+        return out
+    }
+
+    private fun cellsDiffer(a: IntArray, b: IntArray): Int {
+        var changed = 0
+        val n = minOf(a.size, b.size)
+        for (i in 0 until n) {
+            if (abs(a[i] - b[i]) > 22) changed++
+        }
+        return changed
+    }
+
+    /**
+     * Store a fresh reference signature from the current (overlaid) screen and end the scan.
+     * Call this after the arrow and frame are drawn again.
+     */
+    private fun refreshReference(delayMs: Long) {
+        mainHandler.postDelayed({
+            val frame = latestFrame.get()
+            val rect = RectF(OverlayState.frame)
+            if (frame != null && !frame.isRecycled && rect.width() >= 80f && rect.height() >= 80f) {
+                try {
+                    referenceSig = signature(frame, rect)
+                } catch (e: Exception) {
+                    referenceSig = null
+                }
+            }
+            pendingSig = null
+            scanning = false
+        }, delayMs)
+    }
+
+    // ---------------------------------------------------------------- scan
+
+    /**
+     * Scan the screen now. The overlays (arrow, frame, button) are hidden first, so the
+     * screen capture of the chess.com app contains no overlay pixels. A fresh frame is
+     * taken about half a second later.
      */
     fun captureAndAnalyze() {
+        if (scanning) return
+        scanning = true
         mainHandler.post {
             OverlayState.arrowFrom = -1
             OverlayState.arrowTo = -1
             arrowView?.visibility = View.INVISIBLE
             calibrateView?.visibility = View.INVISIBLE
             fabView?.visibility = View.INVISIBLE
+            OverlayState.status = "Scanning..."
             arrowView?.invalidate()
-            mainHandler.postDelayed({ startScan() }, 550L)
         }
+        val hideAt = System.currentTimeMillis()
+        mainHandler.postDelayed({ grabCleanFrame(hideAt, 0) }, 550L)
     }
 
-    private fun startScan() {
+    private fun showOverlays() {
         arrowView?.visibility = View.VISIBLE
         calibrateView?.visibility = View.VISIBLE
         fabView?.visibility = View.VISIBLE
+    }
+
+    private fun grabCleanFrame(hideAt: Long, attempt: Int) {
+        if (!frameTime.get().let { it >= hideAt + HIDE_SETTLE_MS }) {
+            if (attempt < 5) {
+                mainHandler.postDelayed({ grabCleanFrame(hideAt, attempt + 1) }, 180L)
+                return
+            }
+        }
+        showOverlays()
         val current = latestFrame.get()
         val full = if (current != null && !current.isRecycled) {
             try {
@@ -439,48 +597,120 @@ class CaptureService : Service() {
             }
         } else null
         if (full == null) {
-            OverlayState.status = "No screen frame yet"
-            arrowView?.invalidate()
+            mainHandler.post {
+                OverlayState.status = "No screen frame yet"
+                arrowView?.invalidate()
+                broadcastStatus("Status: No screen frame yet")
+            }
+            refreshReference(0L)
             return
         }
-        OverlayState.status = "Scanning..."
-        arrowView?.invalidate()
+        analyze(full)
+    }
+
+    private fun analyze(full: Bitmap) {
         worker.execute {
             try {
-                val side = OverlayState.whiteToMove
-                val flipped = OverlayState.flipped
-                // Snap to the chess.com board when it is found; otherwise use the manual frame.
                 val auto = ChessComBoardFinder.find(full)
                 val frame = auto ?: RectF(OverlayState.frame)
-                val fen = BoardDetector.detect(full, frame, side, flipped, classifier)
+                if (frame.width() < 80f || frame.height() < 80f) {
+                    full.recycle()
+                    postStatus("No board found. Open a chess.com game.")
+                    refreshReference(200L)
+                    return@execute
+                }
+                val squares = BoardDetector.readSquares(full, frame, classifier)
                 full.recycle()
+                if (!BoardDetector.isPlausible(squares)) {
+                    mainHandler.post { if (auto != null) moveFrameTo(auto) }
+                    postStatus("No chess position on screen yet.")
+                    refreshReference(200L)
+                    return@execute
+                }
+
+                // Auto calibration: pick the board side where the pieces stand on home ranks.
+                val flipped = BoardDetector.autoFlipped(squares, OverlayState.flipped)
+                val placement = BoardDetector.placement(squares, flipped)
+
+                // Auto side to move: compare with the last position and see whose piece moved.
+                var whiteToMove = OverlayState.whiteToMove
+                val prevPlacement = lastPlacement
+                if (prevPlacement != null && lastPlacementFlipped == flipped && placement != prevPlacement) {
+                    val moved = movedColor(prevPlacement, placement)
+                    if (moved == 'w') whiteToMove = false
+                    else if (moved == 'b') whiteToMove = true
+                }
+                lastPlacement = placement
+                lastPlacementFlipped = flipped
+
+                val fen = BoardDetector.fenFromSquares(squares, flipped, whiteToMove)
                 mainHandler.post {
                     if (auto != null) moveFrameTo(auto)
-                    OverlayState.status = "FEN: $fen\nThinking..."
+                    if (OverlayState.flipped != flipped) {
+                        OverlayState.flipped = flipped
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("flipped", flipped).apply()
+                    }
+                    if (OverlayState.whiteToMove != whiteToMove) {
+                        OverlayState.whiteToMove = whiteToMove
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("white", whiteToMove).apply()
+                    }
+                    val msg = "FEN: $fen\nThinking..."
+                    OverlayState.status = msg
                     arrowView?.invalidate()
-                    broadcastStatus("FEN: $fen\nThinking...")
+                    broadcastStatus(msg)
                 }
+
                 val best = engine.bestMove(fen, 12, 4000L)
                 val from = if (best.length >= 4) squareFromName(best.substring(0, 2)) else -1
                 val to = if (best.length >= 4) squareFromName(best.substring(2, 4)) else -1
-                val text = "FEN: $fen\nBest: $best"
+                val sideLabel = if (whiteToMove) "White" else "Black"
+                val text = if (from >= 0 && to >= 0) {
+                    "FEN: $fen\nBest ($sideLabel): $best"
+                } else {
+                    "FEN: $fen\nNo move found"
+                }
                 mainHandler.post {
                     if (from >= 0 && to >= 0) {
                         OverlayState.arrowFrom = from
                         OverlayState.arrowTo = to
+                    } else {
+                        OverlayState.arrowFrom = -1
+                        OverlayState.arrowTo = -1
                     }
                     OverlayState.status = text
                     arrowView?.invalidate()
                     broadcastStatus(text)
                 }
+                // Wait a moment so the arrow is on screen, then take the new reference.
+                refreshReference(350L)
             } catch (e: Exception) {
-                val msg = "Scan failed: " + (e.message ?: e.javaClass.simpleName)
-                mainHandler.post {
-                    OverlayState.status = msg
-                    arrowView?.invalidate()
-                    broadcastStatus(msg)
-                }
+                postStatus("Scan failed: " + (e.message ?: e.javaClass.simpleName))
+                refreshReference(200L)
             }
+        }
+    }
+
+    /** Which color moved between two placements: 'w', 'b', or null when it is unclear. */
+    private fun movedColor(prev: String, cur: String): Char? {
+        var wDiff = 0
+        var bDiff = 0
+        val n = minOf(prev.length, cur.length)
+        for (i in 0 until n) {
+            val a = prev[i]
+            val b = cur[i]
+            if (a == b) continue
+            if (a.isUpperCase()) wDiff++ else if (a.isLowerCase()) bDiff++
+            if (b.isUpperCase()) wDiff++ else if (b.isLowerCase()) bDiff++
+        }
+        if (wDiff == bDiff) return null
+        return if (wDiff > bDiff) 'w' else 'b'
+    }
+
+    private fun postStatus(msg: String) {
+        mainHandler.post {
+            OverlayState.status = msg
+            arrowView?.invalidate()
+            broadcastStatus("Status: $msg")
         }
     }
 
@@ -509,6 +739,9 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        autoOn = false
+        autoHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         removeOverlays()
         try {
             virtualDisplay?.release()

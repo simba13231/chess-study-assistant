@@ -21,7 +21,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Offline only. No downloads. Everything runs on this phone. Made for the chess.com mobile app: it reads the board from your screen and draws the best move on top."
+            android:text="Offline only. No downloads. Made for the chess.com mobile app. After start it scans the screen by itself: it finds the board, sets the board side and whose turn it is, and draws the best move on top."
             android:textSize="13sp" />
 
         <Button
@@ -71,7 +71,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Scan board and find move" />
+            android:text="Scan board now (auto scan is always on)" />
 
         <TextView
             android:id="@+id/txtStatus"

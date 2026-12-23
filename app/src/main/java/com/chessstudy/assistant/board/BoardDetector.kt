@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RectF
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /** A detected chess piece. type is one of p n b r q k; white is true for white pieces. */
 data class Piece(val type: Char, val white: Boolean)
@@ -71,38 +70,41 @@ object BoardDetector {
     }
 
     /**
-     * Split the calibrated board into 64 squares and build a FEN string.
-     * flipped = true means the board is seen from Black's side (Black at the bottom).
+     * Classify all 64 screen cells once. Index = sr * 8 + sc.
+     * sr = 0 is the top row on the screen, sc = 0 is the left column on the screen.
      */
-    fun detect(
-        full: Bitmap,
-        frame: RectF,
-        whiteToMove: Boolean,
-        flipped: Boolean,
-        classifier: PieceClassifier
-    ): String {
+    fun readSquares(full: Bitmap, frame: RectF, classifier: PieceClassifier): Array<Piece?> {
         val board = cropBoard(full, frame)
         val cellW = board.width / 8.0
         val cellH = board.height / 8.0
-        val squares = arrayOfNulls<Piece>(64) // index 0 = a8, 63 = h1
+        val squares = arrayOfNulls<Piece>(64)
         for (sr in 0 until 8) {
             for (sc in 0 until 8) {
-                val engineSq = if (!flipped) sr * 8 + sc else (7 - sr) * 8 + (7 - sc)
                 val x0 = (sc * cellW).toInt().coerceIn(0, board.width - 1)
                 val y0 = (sr * cellH).toInt().coerceIn(0, board.height - 1)
                 val x1 = ((sc + 1) * cellW).toInt().coerceIn(x0 + 1, board.width)
                 val y1 = ((sr + 1) * cellH).toInt().coerceIn(y0 + 1, board.height)
                 val cell = Bitmap.createBitmap(board, x0, y0, x1 - x0, y1 - y0)
-                squares[engineSq] = classifier.classify(cell)
+                squares[sr * 8 + sc] = classifier.classify(cell)
                 cell.recycle()
             }
         }
         if (board != full && !board.isRecycled) board.recycle()
+        return squares
+    }
+
+    /**
+     * Build a FEN from the screen cells. Engine index 0 = a8.
+     * flipped = true means the board is seen from Black's side (Black at the bottom).
+     */
+    fun fenFromSquares(squares: Array<Piece?>, flipped: Boolean, whiteToMove: Boolean): String {
         val sb = StringBuilder()
-        for (row in 0 until 8) {
+        for (er in 0 until 8) {
             var empty = 0
-            for (col in 0 until 8) {
-                val p = squares[row * 8 + col]
+            for (ec in 0 until 8) {
+                val sr = if (flipped) 7 - er else er
+                val sc = if (flipped) 7 - ec else ec
+                val p = squares[sr * 8 + sc]
                 if (p == null) {
                     empty++
                 } else {
@@ -115,9 +117,105 @@ object BoardDetector {
                 }
             }
             if (empty > 0) sb.append(empty)
-            if (row < 7) sb.append('/')
+            if (er < 7) sb.append('/')
         }
         val side = if (whiteToMove) "w" else "b"
         return sb.toString() + " " + side + " - - 0 1"
+    }
+
+    /** Split the calibrated board into 64 squares and build a FEN string. */
+    fun detect(
+        full: Bitmap,
+        frame: RectF,
+        whiteToMove: Boolean,
+        flipped: Boolean,
+        classifier: PieceClassifier
+    ): String {
+        val squares = readSquares(full, frame, classifier)
+        return fenFromSquares(squares, flipped, whiteToMove)
+    }
+
+    /**
+     * Placement string in engine order (index 0 = a8), one char per square, '.' for empty.
+     * Upper case = white piece, lower case = black piece. Used to see whose piece moved.
+     */
+    fun placement(squares: Array<Piece?>, flipped: Boolean): String {
+        val sb = StringBuilder(64)
+        for (er in 0 until 8) {
+            for (ec in 0 until 8) {
+                val sr = if (flipped) 7 - er else er
+                val sc = if (flipped) 7 - ec else ec
+                val p = squares[sr * 8 + sc]
+                sb.append(
+                    when {
+                        p == null -> '.'
+                        p.white -> p.type.uppercaseChar()
+                        else -> p.type
+                    }
+                )
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Basic chess sanity check: one king per side, sane piece counts. */
+    fun isPlausible(squares: Array<Piece?>): Boolean {
+        var wk = 0
+        var bk = 0
+        var total = 0
+        var wp = 0
+        var bp = 0
+        for (p in squares) {
+            if (p == null) continue
+            total++
+            if (p.type == 'k') {
+                if (p.white) wk++ else bk++
+            }
+            if (p.type == 'p') {
+                if (p.white) wp++ else bp++
+            }
+        }
+        return wk == 1 && bk == 1 && total in 2..32 && wp <= 8 && bp <= 8
+    }
+
+    /**
+     * Auto calibration of the board side. Tries both orientations and keeps the one where
+     * the pieces stand on their home ranks (white on the bottom, black on the top).
+     * Returns current if both look equally good.
+     */
+    fun autoFlipped(squares: Array<Piece?>, current: Boolean): Boolean {
+        fun score(flipped: Boolean): Int {
+            var s = 0
+            for (sr in 0 until 8) {
+                for (sc in 0 until 8) {
+                    val p = squares[sr * 8 + sc] ?: continue
+                    val er = if (flipped) 7 - sr else sr
+                    val back = if (p.white) 7 else 0
+                    val homePawn = if (p.white) 6 else 1
+                    val enemyPawn = if (p.white) 1 else 6
+                    when (p.type) {
+                        'p' -> {
+                            if (er == homePawn) s += 3
+                            else if (er == enemyPawn) s -= 4
+                        }
+                        'k' -> {
+                            if (er == back) s += 2
+                            else if (er == 7 - back) s -= 3
+                        }
+                        else -> {
+                            if (er == back) s += 1
+                        }
+                    }
+                }
+            }
+            return s
+        }
+        val notFlipped = score(false)
+        val flipped = score(true)
+        return when {
+            notFlipped > flipped -> false
+            flipped > notFlipped -> true
+            else -> current
+        }
     }
 }

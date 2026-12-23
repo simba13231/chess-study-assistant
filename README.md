@@ -27,11 +27,13 @@ Local build needs Android SDK and JDK 17: `gradle :app:assembleDebug`.
 2. Tap **1. Allow floating overlay** and allow "Display over other apps".
 3. Tap **2. Start screen capture** and allow screen recording.
 4. Open the chess.com app and start a game or puzzle.
-5. Pick **Side to move: White/Black**. Pick **Board: White at bottom** or **Black at bottom**
-   to match the board you see (the chess.com app flips the board when you play Black).
-6. Tap the floating ♟ button. The app hides its overlays for half a second, takes a fresh
-   screen frame, finds the board, reads the pieces, snaps the cyan frame to the board, runs the
-   engine, and draws an arrow for the best move. Status text (FEN and best move) shows at the top.
+5. Auto scan is on. It checks the screen about once a second without hiding the overlays.
+   When the board changes, it hides its overlays for half a second, takes a fresh screen frame,
+   finds the board, snaps the cyan frame to it, reads the pieces, runs the engine, and draws an
+   arrow for the best move. Status text (FEN and best move) shows at the top.
+6. Auto calibration: the board side (White/Black at bottom) and the side to move are found
+   from the pieces (home ranks) and from whose piece just moved. You can still set them by
+   hand with **Side to move** / **Board** buttons, or tap the floating ♟ button to scan now.
 7. Touches on the board go to the chess.com app. The cyan frame only takes touches when you
    unlock it: long-press ♟ (or use **Unlock or lock frame for dragging** in the app). Then drag
    the frame or its bottom-right handle. Lock it again before you play.
